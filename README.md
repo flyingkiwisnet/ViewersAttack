@@ -2,6 +2,8 @@
 
 *When chat attacks!* Let Twitch viewers join a RimWorld raid and control individual raiders from their browser. The streamer chooses how many raiders viewers can take over.
 
+Each lobby supports up to **30 viewer-controlled raiders** per raid. The default is 25% of eligible raiders, up to 10. Viewers who miss the draw stay queued for the next raid.
+
 The Go relay and browser client are included. You choose where to run the server. Practice uses an illustrated map. Your running game supplies the graphics and sound during a live raid. No RimWorld assets are bundled.
 
 ## 1. Install the mod

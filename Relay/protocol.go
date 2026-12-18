@@ -151,6 +151,10 @@ type lease struct {
 	Order  *order `json:"order"`
 	Sound  bool   `json:"sound"`
 }
+
+// This limits active seats in one raid, not the number of viewers in the lobby.
+const maxViewerRaiders = 30
+
 type settings struct {
 	Share       int  `json:"share"`
 	Limit       int  `json:"limit"`
@@ -161,7 +165,7 @@ type settings struct {
 
 func (v settings) clamp() settings {
 	v.Share = max(0, min(100, v.Share))
-	v.Limit = max(1, min(100, v.Limit))
+	v.Limit = max(1, min(maxViewerRaiders, v.Limit))
 	v.Seconds = max(5, min(60, v.Seconds))
 	v.IdleSeconds = max(30, min(600, v.IdleSeconds))
 	return v

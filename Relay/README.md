@@ -2,6 +2,10 @@
 
 The Go relay uses Go 1.26.12 or newer and github.com/gorilla/websocket v1.5.3. It embeds only explicitly listed assets in `wwwroot`. Update the embed list in main.go when adding assets. Rebuild after browser changes. The C# mod negotiates independent shared snapshots with the Go relay and retains JSON compatibility. See [getting started](../README.md).
 
+## Viewer limits
+
+Each lobby can hold 150 viewers. **Max viewers** limits active raiders per raid to 1–30 and defaults to 10. The relay caps older saved values at 30 when loading them. **Viewer share** still ranges from 0% to 100%. The lower of the share and the cap determines how many seats are available. Unassigned viewers stay queued.
+
 ## Start or roll back
 
 On Windows, use **Start-Local.cmd** in the project root for Go. **Start-CSharp.cmd** runs the original ASP.NET Core application from the same directory. Both launchers enable fake accounts by default for local testing. Set VA_DEV_MODE to 0 before launching for Twitch only.

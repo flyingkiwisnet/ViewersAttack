@@ -81,7 +81,7 @@ Trial(25,10,3,0,viewers:4);
 Trial(25,10,3,1,true,10);
 Trial(100,10,8,4,viewers:4);
 Trial(25,10,42,10);
-foreach(int cap in new[]{10,50,100}) Trial(100,cap,100,cap);
+foreach(int cap in new[]{10,30,31,100}) Trial(100,cap,100,Math.Min(cap,30));
 
 var cache = new SoundCache();
 var cue = new SoundCue(1,1,0,1,1,.1f,1,1);

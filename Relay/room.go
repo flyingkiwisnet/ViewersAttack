@@ -154,7 +154,7 @@ func (r *room) slots() int {
 	if n == 0 && len(r.game.Pawns) > 0 && r.prefs.AllowOne && r.prefs.Share > 0 {
 		n = 1
 	}
-	return min(r.prefs.Limit, n)
+	return min(maxViewerRaiders, r.prefs.Limit, n)
 }
 func (r *room) open() bool { return r.game.Phase == "staging" && r.deadline > r.now && r.slots() > 0 }
 func (r *room) release(p *player, msg string) {

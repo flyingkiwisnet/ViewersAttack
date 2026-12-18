@@ -5,7 +5,7 @@ const assert=require("node:assert/strict");
 const {deflateSync,gzipSync}=require("node:zlib");
 const {setTimeout:delay}=require("node:timers/promises");
 const origin="http://localhost:47986";
-const n=Number(process.argv[3]||8),slots=Number(process.argv[4]||n);
+const n=Number(process.argv[3]||8),requested=Number(process.argv[4]||n),slots=Math.min(n,requested,30);
 const timed=process.argv.includes("--timed");
 const secret=crypto.randomBytes(16).toString("hex");
 const code=crypto.createHash("sha256").update(secret).digest("hex").slice(0,12);
@@ -69,7 +69,7 @@ async function post(path,object){
  }
  await frame();
  const host=q=>post("/host"+suffix,q);
- await host({action:"settings",share:100,limit:slots,idleSeconds:60,seconds:15});
+ await host({action:"settings",share:100,limit:requested,idleSeconds:60,seconds:15});
  child=spawn(process.argv[2],["-lobby",origin+"/?viewer&lobby="+code,"-viewers",String(n),"-timeout","50s","-withdraw-after",timed?"6s":"3m"]);
  let output="";
  child.stdout.on("data",d=>{output+=d;process.stdout.write(d)});

@@ -28,7 +28,7 @@ internal partial class Room
     }
 
     private static HostInput Normalize(HostInput input) =>
-        new("",Math.Clamp(input.Share,0,100),Math.Clamp(input.Limit,1,100),input.AllowOne,
+        new("",Math.Clamp(input.Share,0,100),Math.Clamp(input.Limit,1,30),input.AllowOne,
             Math.Clamp(input.Seconds,5,60),IdleSeconds:Math.Clamp(input.IdleSeconds,30,600));
 
     private void Save(HostInput input)

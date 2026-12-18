@@ -125,6 +125,7 @@ func TestDenseScans(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, req)
 	require(t, w.Code == 200, "large update")
+	assigned := 0
 	for _, k := range keys {
 		q := action("poll")
 		q.Key = k
@@ -132,10 +133,16 @@ func TestDenseScans(t *testing.T) {
 		q.KnownSample = f.SampleMs
 		q.KnownPawn = r.players[k].pawn
 		result := r.view(q, account{})
+		if q.KnownPawn == 0 {
+			require(t, result["pawn"].(*pawn) == nil, "standby viewer received a scan")
+			continue
+		}
+		assigned++
 		require(t, result["sameView"] == true && result["pawn"].(*pawn).View == nil, "duplicate scan")
 		q.KnownSample = 0
 		require(t, len(r.view(q, account{})["pawn"].(*pawn).View) > 0, "missing full scan")
 	}
+	require(t, assigned == 30, "dense scan viewer limit")
 }
 func TestDelayedMedia(t *testing.T) {
 	r := newRoom("", "")

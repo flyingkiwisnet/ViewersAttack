@@ -47,7 +47,10 @@ func TestAllocation(t *testing.T) {
 		count, share, cap, pawns, want int
 		one                            bool
 	}{
-		{100, 0, 10, 100, 0, true}, {4, 25, 10, 3, 0, false}, {10, 25, 10, 3, 1, true}, {4, 100, 10, 8, 4, false}, {100, 25, 10, 42, 10, false}, {100, 100, 50, 100, 50, false}, {100, 100, 100, 100, 100, false}} {
+		{100, 0, 10, 100, 0, true}, {4, 25, 10, 3, 0, false}, {10, 25, 10, 3, 1, true},
+		{4, 100, 10, 8, 4, false}, {100, 25, 10, 42, 10, false}, {100, 25, 30, 100, 25, false},
+		{100, 100, 30, 100, 30, false}, {100, 100, 31, 100, 30, false}, {150, 100, 100, 100, 30, false},
+	} {
 		r := newRoom("", "")
 		r.tick(1)
 		r.prefs = settings{tc.share, tc.cap, tc.one, 20, 90}
@@ -59,6 +62,13 @@ func TestAllocation(t *testing.T) {
 		f.Phase = "assault"
 		leases := send(t, r, f)
 		require(t, len(leases) == tc.want, "wrong draw size")
+		queued := 0
+		for _, p := range r.players {
+			if p.queued {
+				queued++
+			}
+		}
+		require(t, queued == tc.count-tc.want, "unassigned viewers lost their queue position")
 		ids := map[int]string{}
 		for _, l := range leases {
 			require(t, ids[l.Pawn] == "", "duplicate pawn")
@@ -152,8 +162,17 @@ func TestSettings(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "lobbies", "abc.json")
 	r := newRoom("", file)
+	require(t, r.prefs.Limit == 10, "default viewer limit changed")
 	r.save(settings{60, 10, true, 20, 55})
 	require(t, newRoom("", file).prefs == r.prefs, "lost preferences")
+	if err := os.WriteFile(file, []byte(`{"share":100,"limit":100}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r = newRoom("", file)
+	require(t, r.prefs.Limit == 30 && r.prefs.Share == 100, "legacy viewer limit was not capped")
+	q := action("settings")
+	q.settings = settings{100, 31, true, 20, 55}
+	require(t, r.host(q)["settings"].(settings).Limit == 30 && newRoom("", file).prefs.Limit == 30, "oversized host setting saved")
 	os.WriteFile(file, []byte("invalid"), 0600)
 	require(t, newRoom("", file).settingsError != "", "invalid settings")
 }
