@@ -36,7 +36,7 @@ Use a writable data directory for the service account. You can copy the existing
 | VA_DATA_DIR | Persistent data directory. Defaults to the process working directory. |
 | VA_TWITCH_CLIENT_ID | Public Twitch application ID. Environment takes precedence over the data directory appsettings.json, then any compiled default. The source export has no default. Never include a client secret. |
 | VA_DEV_MODE | Set to 1 for local fake users and simulation lobbies. Disabled by default for direct binary launches. |
-| VA_PUBLIC_ORIGIN | HTTPS origin without a path. Use the same origin for the game and relay. The source export requires an explicit game origin. The Steam build has a hosted default. Public origins always disable development mode. |
+| VA_PUBLIC_ORIGIN | On the server, set the HTTPS origin without a path. In RimWorld select **Custom server** and enter the same address. The optional game environment variable overrides the saved choice for that session. Steam defaults to the official server. Source builds have no preset. Public origins always disable development mode. |
 | VA_TWITCH_HOSTS | Controls which Twitch accounts can host on an HTTPS relay. Requires a Twitch client ID. See below. |
 | VA_GAME_HASHES | Optional comma-separated SHA-256 hex digests of private test installation keys. These installations pair directly. |
 | VA_TEST_GUESTS | Set to 1 for unverified guest viewers in local or registered test lobbies. Anyone with that viewer link can join. Twitch-hosted lobbies always require Twitch. |

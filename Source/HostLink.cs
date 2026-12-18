@@ -8,9 +8,9 @@ public sealed partial class RaidLink
     // RimWorld may construct more than one set of components while loading.
     // Consume the one-shot flag only on the final game, never in a constructor.
     internal static bool TestNextSignup;
-    internal static bool Hosted => Relay != null && !Local;
+    internal static bool Hosted => Integration.ActiveRelay != null && Integration.ActiveRelay != RelayIdentity.Loopback;
     internal bool SignupTest { get; private set; }
-    private string gameKey = RelayIdentity.Key(Integration.LobbySecret, Relay);
+    private Task<bool> closingOldLobby;
     private string linkID;
     private Task<bool> disconnecting;
     internal bool CanDisconnect => linkID != null && disconnecting == null && pairing == null;
@@ -20,10 +20,10 @@ public sealed partial class RaidLink
 
     private void SelectIdentity()
     {
-        if (!TestNextSignup || Local) return;
+        if (!TestNextSignup || Local || Relay == null) return;
         TestNextSignup = false;
         SignupTest = true;
-        gameKey = Guid.NewGuid().ToString("N");
+        transport = new(Relay, Guid.NewGuid().ToString("N"));
         LobbyStatus = "Signup test. Disconnect before leaving this colony.";
     }
 
@@ -40,18 +40,52 @@ public sealed partial class RaidLink
                 if (!CanDisconnect || current != linkID) return;
                 // Release control on the game thread even if the relay goes offline.
                 ClearLink();
-                disconnecting = Disconnect(current);
+                disconnecting = Disconnect(transport.Endpoint, current);
                 Status = "Disconnecting game…";
                 LobbyStatus = "Waiting for the relay to confirm.";
             }, destructive: true, title: "Disconnect game?"));
     }
 
-    private async Task<bool> Disconnect(string id)
+    private static async Task<bool> Disconnect(RelayEndpoint endpoint, string id)
     {
-        using var request = Request("/pair");
+        using var request = endpoint.Request("/pair");
         request.Headers.Add("X-VA-Disconnect", id);
         using var response = await Client.SendAsync(request).ConfigureAwait(false);
         return response.StatusCode == System.Net.HttpStatusCode.NoContent;
+    }
+
+    internal void SwitchRelay(string origin)
+    {
+        var old = transport;
+        var previousLink = linkID;
+        ClearLink();
+        old.Stop.Cancel();
+        if (previousLink != null)
+            closingOldLobby = disconnecting ?? Disconnect(old.Endpoint, previousLink);
+        disconnecting = null;
+        linkID = null;
+        check = null;
+        pairing = null;
+        uploading.Clear();
+        uploadFailures = 0;
+        lastSuccess = slowUntil = retryControl = sentSequence = appliedSequence = 0;
+        SignupTest = false;
+        transport = new(origin, Integration.LobbySecret);
+        linked = Local;
+        shouldCheck = origin != null && !Local;
+        Status = IdleStatus(origin);
+        LobbyStatus = LobbyHint(origin);
+    }
+
+    private void CheckOldLobby()
+    {
+        if (closingOldLobby?.IsCompleted != true) return;
+        bool closed = closingOldLobby.IsCompletedSuccessfully && closingOldLobby.Result;
+        _ = closingOldLobby.Exception;
+        closingOldLobby = null;
+        if (!closed)
+            Messages.Message("Relay changed. The previous server did not confirm disconnection. Check its host console.",
+                MessageTypeDefOf.RejectInput, historical: false);
     }
 
     private void ClearLink()
@@ -65,7 +99,7 @@ public sealed partial class RaidLink
         shouldCheck = false;
         checkUntil = checkAfter = 0;
         nextSend = 0;
-        Interlocked.Exchange(ref lostLink, 0);
+        Interlocked.Exchange(ref transport.LostLink, 0);
     }
 
     private void PollDisconnect()

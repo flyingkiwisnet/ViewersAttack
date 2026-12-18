@@ -9,26 +9,38 @@ namespace ViewersAttack;
 
 public sealed partial class RaidLink(Game game) : GameComponent
 {
-    private static readonly HttpClient Client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+    private static readonly HttpClient Client = new(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(1.5), MaxResponseContentBufferSize = 1 << 20 };
-    private static readonly string Relay = RelayIdentity.Address(Environment.GetEnvironmentVariable("VA_PUBLIC_ORIGIN"));
-    private static bool Local => Relay == RelayIdentity.Loopback;
-    private bool linked = Local;
+    // A worker keeps this object for its entire lifetime, including retries. A
+    // server change cannot retarget queued frames or import the old relay's state.
+    private sealed class Transport(string origin, string secret)
+    {
+        internal readonly RelayEndpoint Endpoint = new(origin, secret);
+        internal readonly CancellationTokenSource Stop = new();
+        internal readonly SnapshotFlow Snapshots = new();
+        internal readonly TransferMonitor Traffic = new();
+        internal int LostLink, Refreshing;
+        internal long BackgroundAfter;
+        internal FrameBase Baseline;
+        internal volatile bool Pipeline, BinaryMedia, StateDelta, SupportsCompression, SeparateMedia, ParallelMedia;
+    }
+
+    private Transport transport = new(Integration.ActiveRelay, Integration.LobbySecret);
+    private string Relay => transport.Endpoint.Origin;
+    private bool Local => transport.Endpoint.Local;
+    private bool linked = Integration.ActiveRelay == RelayIdentity.Loopback;
     private bool shouldCheck = true;
     private Task<(int Code,string Link)> check;
     private long checkAfter, checkUntil;
-    private int lostLink;
     private string match;
     private Task<(string Ticket,bool Setup)> pairing;
-    public string LobbyStatus { get; private set; } = Relay == null ? "Set VA_PUBLIC_ORIGIN and restart RimWorld." :
-        Local ? "Start your local relay first." : "Open your lobby to sign in with Twitch.";
-
-    private HttpRequestMessage Request(string path)
+    private static string LobbyHint(string origin) => origin switch
     {
-        var message = new HttpRequestMessage(HttpMethod.Post, Relay + path);
-        message.Headers.Add("X-VA-Game", gameKey);
-        return message;
-    }
+        null => "Choose a relay server in mod settings.",
+        RelayIdentity.Loopback => "Start the local relay first.",
+        _ => "Open your lobby to sign in with Twitch."
+    };
+    public string LobbyStatus { get; private set; } = LobbyHint(Integration.ActiveRelay);
 
     private bool copyHostLink;
     public void OpenLobby(bool copy = false)
@@ -46,9 +58,9 @@ public sealed partial class RaidLink(Game game) : GameComponent
 
     private async Task<(string Ticket,bool Setup)> Pair()
     {
-        using var request = Request("/pair");
+        using var request = transport.Endpoint.Request("/pair");
         request.Headers.Add("X-VA-Setup","1");
-        using var response = await Client.SendAsync(request).ConfigureAwait(false);
+        using var response = await Client.SendAsync(request, transport.Stop.Token).ConfigureAwait(false);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadAsStringAsync().ConfigureAwait(false),
             response.Headers.Contains("X-VA-Setup"));
@@ -58,9 +70,9 @@ public sealed partial class RaidLink(Game game) : GameComponent
     // poll while the streamer is actively pairing, never on the game thread.
     private async Task<(int Code,string Link)> CheckAccess()
     {
-        using var request = Request("/pair");
+        using var request = transport.Endpoint.Request("/pair");
         request.Headers.Add("X-VA-Probe","1");
-        using var response = await Client.SendAsync(request).ConfigureAwait(false);
+        using var response = await Client.SendAsync(request, transport.Stop.Token).ConfigureAwait(false);
         string id = response.Headers.TryGetValues("X-VA-Link",out var values) ? values.FirstOrDefault() : null;
         return ((int)response.StatusCode, Guid.TryParseExact(id,"N",out _) ? id : null);
     }
@@ -74,7 +86,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
             PollDisconnect();
             return false;
         }
-        if (Interlocked.Exchange(ref lostLink,0)!=0 && linked)
+        if (Interlocked.Exchange(ref transport.LostLink,0)!=0 && linked)
         {
             ClearLink();
             linkID=null;
@@ -161,7 +173,6 @@ public sealed partial class RaidLink(Game game) : GameComponent
     }
 
     private readonly Stopwatch clock = Stopwatch.StartNew();
-    private readonly string session = Guid.NewGuid().ToString("N");
     private readonly Dictionary<int, Orders> controls = new();
     // A transport reset can drop the ACK after the job has started.
     private readonly Dictionary<int, int> processed = new();
@@ -177,7 +188,6 @@ public sealed partial class RaidLink(Game game) : GameComponent
     private string raid = "";
     private string releaseReason;
     private bool attacking, cacheV2, preload;
-    private long backgroundAfter;
     private static string MissionFor(Lord group) => group?.CurLordToil switch
     {
         LordToil_KidnapCover => Mission.Kidnapping,
@@ -189,12 +199,14 @@ public sealed partial class RaidLink(Game game) : GameComponent
     private int sampleTick;
     private int? ticksPerSecond;
     private readonly List<(long Seq, long Sent, Task<Reply> Task)> pending = new();
-    private volatile bool pipeline, binaryMedia, stateDelta;
-    private FrameBase baseline;
-    private int refreshing;
-    private readonly SnapshotFlow snapshots = new();
     private SnapshotProbe probe = new();
-    public string Status { get; private set; } = Local ? "Waiting for the local relay" : "Checking your lobby connection…";
+    private static string IdleStatus(string origin) => origin switch
+    {
+        null => "No relay selected.",
+        RelayIdentity.Loopback => "Waiting for the local relay",
+        _ => "Checking your lobby connection…"
+    };
+    public string Status { get; private set; } = IdleStatus(Integration.ActiveRelay);
 
     public void Launched(Projectile shot)
     {
@@ -211,7 +223,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
     {
         Finish();
         pending.Clear();
-        Status = Local ? "Waiting for the local relay" : "Checking your lobby connection…";
+        Status = IdleStatus(Relay);
     }
 
     private void ReleaseControls()
@@ -240,7 +252,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
         awaitingLandingReply = false;
         roster.Clear();
         raid = "";
-        Volatile.Write(ref baseline, null);
+        Volatile.Write(ref transport.Baseline, null);
         attacking = false;
         cacheV2 = preload = false;
     }
@@ -265,7 +277,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
             previewIds.Clear();
             if (reply.PreviewIds != null) previewIds.UnionWith(reply.PreviewIds);
         }
-        cacheV2 = reply.CacheV2 && separateMedia;
+        cacheV2 = reply.CacheV2 && transport.SeparateMedia;
         preload = cacheV2 && reply.Preload;
         foreach (var id in controls.Keys.ToArray())
             if (!reply.Leases.Any(l => l.Pawn == id)) { controls[id].Release(); controls.Remove(id); }
@@ -326,15 +338,12 @@ public sealed partial class RaidLink(Game game) : GameComponent
     }
 
     private static readonly System.Text.Json.JsonSerializerOptions Wire = new(System.Text.Json.JsonSerializerDefaults.Web);
-    private volatile bool supportsCompression, separateMedia;
-    private volatile bool parallelMedia;
     private sealed record Batch(string Raid, List<RaidPictures.Pixels> Pixels, SoundUpload[] Sounds, Task<bool> Done);
     private readonly List<Batch> uploading = new();
     private int uploadFailures;
-    private readonly TransferMonitor traffic = new();
     private long slowUntil;
     private static readonly HttpClient MediaClient = new(new HttpClientHandler
-        { UseProxy = false, AllowAutoRedirect = false, MaxConnectionsPerServer = 4 })
+        { UseProxy = false, AllowAutoRedirect = false, UseCookies = false, MaxConnectionsPerServer = 4 })
         { Timeout = TimeSpan.FromSeconds(4), MaxResponseContentBufferSize = 64 << 10 };
 
     private void DrainUploads(long now)
@@ -355,19 +364,20 @@ public sealed partial class RaidLink(Game game) : GameComponent
             }
         }
     }
-    private async Task<bool> UploadMedia(string sessionId, string raidId, List<RaidPictures.Pixels> pixels, SoundUpload[] sounds, long sequence, bool readyCheck)
+    private static async Task<bool> UploadMedia(Transport link, string sessionId, string raidId, List<RaidPictures.Pixels> pixels, SoundUpload[] sounds, long sequence, bool readyCheck)
     {
         bool full = false;
-        bool binary = binaryMedia && pixels.Count > 0;
+        bool binary = link.BinaryMedia && pixels.Count > 0;
         byte[] bytes = null;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             long start = Stopwatch.GetTimestamp();
             try
             {
+                link.Stop.Token.ThrowIfCancellationRequested();
                 if (bytes == null)
                 {
-                    var uploads = pixels.Select(p => p.Compress(full, attempt==0 ? traffic : null)).ToArray();
+                    var uploads = pixels.Select(p => p.Compress(full, attempt==0 ? link.Traffic : null)).ToArray();
                     var payload = new { game = sessionId, raid = raidId, uploads, soundUploads = sounds };
                     bytes = binary ? RaidWire.Media(sessionId, raidId, uploads, sounds)
                         : System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(payload, Wire);
@@ -379,18 +389,18 @@ public sealed partial class RaidLink(Game game) : GameComponent
                         long before, after;
                         do
                         {
-                            before = Interlocked.Read(ref backgroundAfter);
+                            before = Interlocked.Read(ref link.BackgroundAfter);
                             after = Math.Max(before, Environment.TickCount64) + (predicted + rate - 1)/rate;
-                        } while (Interlocked.CompareExchange(ref backgroundAfter, after, before) != before);
+                        } while (Interlocked.CompareExchange(ref link.BackgroundAfter, after, before) != before);
                     }
                 }
-                using var request = Request("/media");
+                using var request = link.Endpoint.Request("/media");
                 if (sequence > 0) request.Headers.Add("X-VA-Sequence", sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
                 request.Content = new ByteArrayContent(bytes);
                 request.Content.Headers.ContentType = new(binary ? "application/vnd.va.media" : "application/json");
-                using var response = await MediaClient.SendAsync(request).ConfigureAwait(false);
+                using var response = await MediaClient.SendAsync(request, link.Stop.Token).ConfigureAwait(false);
                 int code = (int)response.StatusCode;
-                traffic.Attempt(sequence,attempt,code,start,bytes.Length,pixels.Count,sounds?.Length??0);
+                link.Traffic.Attempt(sequence,attempt,code,start,bytes.Length,pixels.Count,sounds?.Length??0);
                 if (response.IsSuccessStatusCode) return true;
                 if (attempt==2 || code is not (429 or 425 or 412 or 503)) return false;
                 if (code==412)
@@ -408,23 +418,24 @@ public sealed partial class RaidLink(Game game) : GameComponent
                         if(delay.TotalMilliseconds>1500) return false;
                         wait=Math.Max(wait,(int)delay.TotalMilliseconds);
                     }
-                    await Task.Delay(wait).ConfigureAwait(false);
+                    await Task.Delay(wait, link.Stop.Token).ConfigureAwait(false);
                 }
             }
             catch (Exception ex)
             {
-                traffic.Attempt(sequence,attempt,0,start,bytes?.Length??0,pixels.Count,sounds?.Length??0,ex);
+                link.Traffic.Attempt(sequence,attempt,0,start,bytes?.Length??0,pixels.Count,sounds?.Length??0,ex);
                 return false;
             }
         }
         return false;
     }
-    private async Task<Reply> Exchange(Frame frame, List<RaidPictures.Pixels> pixels, long sequence, TaskCompletionSource<bool> media, bool concurrent, bool readyCheck, long capture, SnapshotFlow.Ticket ticket,
+    private static async Task<Reply> Exchange(Transport link, Frame frame, List<RaidPictures.Pixels> pixels, long sequence, TaskCompletionSource<bool> media, bool concurrent, bool readyCheck, long capture, SnapshotFlow.Ticket ticket,
         SnapshotProbe comparison)
     {
         bool refresh = false;
         try
         {
+            link.Stop.Token.ThrowIfCancellationRequested();
             var sounds = frame.SoundUploads;
             bool split = media != null;
             if (split) frame = frame with { SoundUploads = null };
@@ -432,7 +443,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
             // An explicit length lets the relay measure the complete upload, including images and sound.
             long encodeStart = Stopwatch.GetTimestamp();
             bool hasView = frame.Raid.Length != 0 && frame.Pawns.Any(p => p.View != null);
-            bool pack = snapshots.Enabled && hasView;
+            bool pack = link.Snapshots.Enabled && hasView;
             var combat = pack ? comparison.Combat.Start(frame, sequence) : null;
             var bytes = pack ? SharedSnapshot.TryEncode(frame, combat) : null;
             if (bytes == null && combat != null)
@@ -443,7 +454,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
             bool packed = bytes != null;
             bytes ??= System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(frame, Wire);
             // Preserve acknowledgements and control under extreme scan pressure.
-            if (supportsCompression && bytes.Length > 11 * 1024 * 1024)
+            if (link.SupportsCompression && bytes.Length > 11 * 1024 * 1024)
             {
                 var lean = frame.Pawns.Select(p => p.View == null ? p : p with
                 {
@@ -455,12 +466,12 @@ public sealed partial class RaidLink(Game game) : GameComponent
                     bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(frame with
                     { Pawns = lean.Select(p => p with { View = null }).ToArray() }, Wire);
             }
-            FrameBase anchor = Volatile.Read(ref baseline), candidate = null;
+            FrameBase anchor = Volatile.Read(ref link.Baseline), candidate = null;
             string delta = null;
-            if (!packed && stateDelta && frame.Raid.Length > 0 && bytes.Length is > 2048 and <= 4194304)
+            if (!packed && link.StateDelta && frame.Raid.Length > 0 && bytes.Length is > 2048 and <= 4194304)
             {
                 if (anchor == null || anchor.Raid != frame.Raid || sequence - anchor.Sequence >= 32)
-                    refresh = Interlocked.CompareExchange(ref refreshing, 1, 0) == 0;
+                    refresh = Interlocked.CompareExchange(ref link.Refreshing, 1, 0) == 0;
                 if (refresh) candidate = new FrameBase(frame.Raid, sequence, bytes);
                 else if (anchor?.Raid == frame.Raid && sequence > anchor.Sequence)
                 {
@@ -469,7 +480,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
                 }
             }
             string detail = packed ? comparison.Detail.Sample(frame, bytes, Environment.TickCount64) : null;
-            var compress = supportsCompression && bytes.Length > 2048;
+            var compress = link.SupportsCompression && bytes.Length > 2048;
             if (compress)
             {
                 using var buffer = new MemoryStream();
@@ -481,58 +492,58 @@ public sealed partial class RaidLink(Game game) : GameComponent
             using var body = new SnapshotFlow.Body(bytes, ticket);
             if (compress) body.Headers.ContentEncoding.Add("gzip");
             body.Headers.ContentType = new(packed ? "application/vnd.va.snapshot" : "application/json");
-            using var request = Request("/game");
+            using var request = link.Endpoint.Request("/game");
             request.Headers.Add("X-VA-Sequence", sequence.ToString(System.Globalization.CultureInfo.InvariantCulture));
             if (candidate != null) request.Headers.Add("X-VA-Key", candidate.Id);
             if (delta != null) request.Headers.Add("X-VA-Delta", delta);
             request.Content = body;
-            if (hasView) snapshots.Stamp(request, capture, encodeUs, packed);
+            if (hasView) link.Snapshots.Stamp(request, capture, encodeUs, packed);
             if (packed) comparison.Stamp(request);
             if (detail != null) request.Headers.Add("X-VA-Detail", detail);
             long sentAt = Environment.TickCount64;
-            var exchange = Client.SendAsync(request);
+            var exchange = Client.SendAsync(request, link.Stop.Token);
             if (packed) _ = comparison.Sample(frame, sequence, bytes.Length);
             if (split && concurrent)
             {
                 var completion = media;
-                _ = Task.Run(async () => completion.TrySetResult(await UploadMedia(frame.Game, frame.Raid, pixels, sounds, sequence, readyCheck)));
+                _ = Task.Run(async () => completion.TrySetResult(await UploadMedia(link, frame.Game, frame.Raid, pixels, sounds, sequence, readyCheck)));
                 media = null;
             }
             using var response = await exchange.ConfigureAwait(false);
             long relayTime = 0;
             if (response.Headers.TryGetValues("X-VA-Now", out var times))
                 long.TryParse(times.FirstOrDefault(), out relayTime);
-            if (!Local && response.StatusCode==System.Net.HttpStatusCode.Forbidden) Interlocked.Exchange(ref lostLink,1);
+            if (!link.Endpoint.Local && response.StatusCode==System.Net.HttpStatusCode.Forbidden) Interlocked.Exchange(ref link.LostLink,1);
             comparison.Combat.Observe(sequence, response.Headers.Contains("X-VA-Combat"),
                 (int)response.StatusCode, combat);
-            snapshots.Observe(response.Headers.TryGetValues("X-VA-Snapshot", out var versions) && versions.Contains("1"),
+            link.Snapshots.Observe(response.Headers.TryGetValues("X-VA-Snapshot", out var versions) && versions.Contains("1"),
                 (int)response.StatusCode, packed && combat == null, sentAt, Environment.TickCount64, relayTime);
-            if (!response.IsSuccessStatusCode) traffic.Game(sequence,(int)response.StatusCode);
+            if (!response.IsSuccessStatusCode) link.Traffic.Game(sequence,(int)response.StatusCode);
             if (delta != null && (int)response.StatusCode == 412)
-                Interlocked.CompareExchange(ref baseline, null, anchor);
+                Interlocked.CompareExchange(ref link.Baseline, null, anchor);
             if (response.IsSuccessStatusCode)
             {
-                binaryMedia = response.Headers.Contains("X-VA-Binary");
-                stateDelta = response.Headers.Contains("X-VA-State");
-                if (candidate != null && response.StatusCode == System.Net.HttpStatusCode.OK && stateDelta)
-                    Interlocked.CompareExchange(ref baseline, candidate, anchor);
-                pipeline = response.Headers.Contains("X-VA-Pipeline");
-                supportsCompression = response.Headers.Contains("X-VA-Gzip");
-                separateMedia = response.Headers.Contains("X-VA-Media");
-                parallelMedia = response.Headers.Contains("X-VA-Parallel");
+                link.BinaryMedia = response.Headers.Contains("X-VA-Binary");
+                link.StateDelta = response.Headers.Contains("X-VA-State");
+                if (candidate != null && response.StatusCode == System.Net.HttpStatusCode.OK && link.StateDelta)
+                    Interlocked.CompareExchange(ref link.Baseline, candidate, anchor);
+                link.Pipeline = response.Headers.Contains("X-VA-Pipeline");
+                link.SupportsCompression = response.Headers.Contains("X-VA-Gzip");
+                link.SeparateMedia = response.Headers.Contains("X-VA-Media");
+                link.ParallelMedia = response.Headers.Contains("X-VA-Parallel");
                 var reply = response.StatusCode == System.Net.HttpStatusCode.NoContent ? null :
                     await response.Content.ReadFromJsonAsync<Reply>().ConfigureAwait(false);
                 if (media != null)
                 {
                     var completion = media;
-                    _ = Task.Run(async () => completion.TrySetResult(await UploadMedia(frame.Game, frame.Raid, pixels, sounds, 0, false)));
+                    _ = Task.Run(async () => completion.TrySetResult(await UploadMedia(link, frame.Game, frame.Raid, pixels, sounds, 0, false)));
                     media = null;
                 }
                 return reply;
             }
         }
-        catch (Exception e) when (e is OperationCanceledException or HttpRequestException or System.Text.Json.JsonException or IOException) { traffic.Game(sequence,0,e); }
-        finally { ticket?.Dispose(); if (refresh) Volatile.Write(ref refreshing, 0); media?.TrySetResult(false); }
+        catch (Exception e) when (e is OperationCanceledException or HttpRequestException or System.Text.Json.JsonException or IOException) { link.Traffic.Game(sequence,0,e); }
+        finally { ticket?.Dispose(); if (refresh) Volatile.Write(ref link.Refreshing, 0); media?.TrySetResult(false); }
         return null;
     }
 
@@ -545,9 +556,10 @@ public sealed partial class RaidLink(Game game) : GameComponent
         }
         try
         {
+            CheckOldLobby();
             CheckPairing();
             long now = clock.ElapsedMilliseconds;
-            traffic.Drain();
+            transport.Traffic.Drain();
             if (!HasAccess(now)) return;
             if (inviting) CheckInvitation(now);
             PumpControl(now);
@@ -581,23 +593,23 @@ public sealed partial class RaidLink(Game game) : GameComponent
                 return;
             }
             DrainUploads(now);
-            bool splitMedia = separateMedia;
-            bool concurrent = parallelMedia && cacheV2 && splitMedia && pipeline;
+            bool splitMedia = transport.SeparateMedia;
+            bool concurrent = transport.ParallelMedia && cacheV2 && splitMedia && transport.Pipeline;
             bool readyCheck = controls.Count == 0;
             if (now < nextSend) return;
             long captureAt = Environment.TickCount64;
-            bool replaceable = pipeline && !readyCheck && attacking && !Find.TickManager.Paused &&
-                landing == null && !inviting && snapshots.Enabled;
-            if (snapshots.Defer(captureAt, pending.Count, replaceable) ||
-                pending.Count >= (pipeline && !readyCheck ? 5 : concurrent && preload ? 2 : 1)) return;
-            if (replaceable && nextSend > 0) snapshots.Captured(now - nextSend);
+            bool replaceable = transport.Pipeline && !readyCheck && attacking && !Find.TickManager.Paused &&
+                landing == null && !inviting && transport.Snapshots.Enabled;
+            if (transport.Snapshots.Defer(captureAt, pending.Count, replaceable) ||
+                pending.Count >= (transport.Pipeline && !readyCheck ? 5 : concurrent && preload ? 2 : 1)) return;
+            if (replaceable && nextSend > 0) transport.Snapshots.Captured(now - nextSend);
             var started = Stopwatch.GetTimestamp();
             MeasureTickRate(now);
             if (attacking && !Find.TickManager.Paused)
                 foreach (var control in controls.Values) control.Update();
             var phase = !HasRaid ? "idle" : attacking ? "assault" : "staging";
             var passengers = landing?.Pawns.Select(IncomingPassenger).ToArray();
-            var frame = new Frame(session, raid, phase, Find.TickManager.Paused, passengers ?? roster.Select(Describe).ToArray(), releaseReason,
+            var frame = new Frame(transport.Endpoint.Session, raid, phase, Find.TickManager.Paused, passengers ?? roster.Select(Describe).ToArray(), releaseReason,
                 SampleMs: Environment.TickCount64, Report: !HasRaid ? report : Snapshot(null), Objective: Objective, Immediate: inviting,
                 PodsIncoming: landing != null, PodsClosed: landing?.Immediate == true && !inviting,
                 TerrainV4: cacheV2 && splitMedia, Adaptive: phase=="staging" && (landing == null || !landing.Immediate || inviting),
@@ -612,7 +624,7 @@ public sealed partial class RaidLink(Game game) : GameComponent
                 int forecasts = predict ? uploading.Count(b=>b.Pixels.Any(p=>p.Preload)) : 0;
                 bool capture = uploading.Count < (predict ? Math.Min(4, lanes+forecasts) : lanes);
                 bool background = predict && uploading.Count<4 && forecasts<(attacking ? 1 : 2) &&
-                    Environment.TickCount64 >= Interlocked.Read(ref backgroundAfter);
+                    Environment.TickCount64 >= Interlocked.Read(ref transport.BackgroundAfter);
                 frame = pictures.Capture(frame, landing?.Map ?? roster[0].MapHeld, pixels, controls, capture,
                     cacheV2 && splitMedia, preload && splitMedia, background, landing?.Pawns);
                 frame = audio.Capture(frame, controls, capture);
@@ -631,11 +643,12 @@ public sealed partial class RaidLink(Game game) : GameComponent
             }
             frame = frame with { Performance = new(ticksPerSecond,
                 Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds,2), pictures.Waiting, pixels.Count,
-                pictures.Changes, uploading.Count, uploadFailures, traffic.Snapshot(pictures.QueueAge,pictures.RevisionAge), pictures.StableDraws) };
+                pictures.Changes, uploading.Count, uploadFailures, transport.Traffic.Snapshot(pictures.QueueAge,pictures.RevisionAge), pictures.StableDraws) };
             long sequence = ++sentSequence;
             var comparison = probe;
-            var ticket = replaceable ? snapshots.Start() : null;
-            pending.Add((sequence, now, Task.Run(() => Exchange(frame, pixels, sequence, media, concurrent,
+            var ticket = replaceable ? transport.Snapshots.Start() : null;
+            var connection = transport;
+            pending.Add((sequence, now, Task.Run(() => Exchange(connection, frame, pixels, sequence, media, concurrent,
                 readyCheck || frame.Immediate, captureAt, ticket, comparison))));
             nextSend = now + (!HasRaid ? 450 : controls.Count > 0 ? 75 : 150);
         }

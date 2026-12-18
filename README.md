@@ -4,7 +4,12 @@
 
 The Go relay and browser client are included. You choose where to run the server. Practice uses an illustrated map. Your running game supplies the graphics and sound during a live raid. No RimWorld assets are bundled.
 
-## 1. Build the mod on Windows
+## 1. Install the mod
+
+**Steam Workshop users** can use the installed mod if it has **Mod settings → Viewers Attack! → Relay server**. Enable [Harmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077) before Viewers Attack! and start RimWorld normally. To self-host, [set up the relay](#self-host-for-twitch-viewers). You only need to build the Go server.
+
+<details>
+<summary>Build the mod from source on Windows instead</summary>
 
 Install RimWorld 1.7, [Harmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Close the game. Open PowerShell in the repository folder and run the following for a first install. Enter folder paths without quotes.
 
@@ -18,13 +23,15 @@ if (Test-Path $target) { throw 'Viewers Attack is already installed' }
 Copy-Item -LiteralPath Mod -Destination $target -Recurse
 ```
 
-Enable **Harmony** before **Viewers Attack!** in the mod list. Keep only one copy enabled. Use the same PowerShell window for the game commands below so it remembers `RimWorldDir`.
+Enable **Harmony** before **Viewers Attack!** in the mod list. Keep only one copy enabled. The source build has no preset server. Select a custom or local relay below.
+
+</details>
 
 ## 2. Choose how to play
 
 ### Try it on one PC
 
-Install [Go](https://go.dev/dl/) 1.26.12 or newer. Run `Start-Process .\Start-Local.cmd` and wait for the relay to start. Then run `.\Start-Local-Game.cmd`. Load a colony and open the lobby from the overlay. Open the viewer link in another tab, enter a test name and select **Practice raid**. No Twitch account is needed for this test.
+On Windows, install [Go](https://go.dev/dl/) 1.26.12 or newer and run `Start-Local.cmd` in this repository. In **Mod settings → Viewers Attack! → Relay server**, select **Local development**, then **Test connection** and **Apply**. Load a colony and open the lobby from the overlay. Open the viewer link in another tab, enter a test name and select **Practice raid**. No Twitch account is needed for this test.
 
 ### Self-host for Twitch viewers
 
@@ -53,12 +60,7 @@ raid.example.org {
 ```
 
 4. Visit `https://raid.example.org/info`. Check that `hosting`, `hostRestricted` and `twitch` are true and `dev` is false.
-5. On the gaming PC, start RimWorld with these commands each time you play on your server. The local test launcher overrides the server address.
-
-```powershell
-$env:VA_PUBLIC_ORIGIN = 'https://raid.example.org'
-Start-Process "$env:RimWorldDir\RimWorld.exe" -WorkingDirectory $env:RimWorldDir
-```
+5. In RimWorld open **Mod settings → Viewers Attack! → Relay server**. Select **Custom server**, enter `https://raid.example.org` without a path and click **Test connection**. Check that hosting is restricted, then click **Apply**. The mod remembers your choice across restarts.
 
 ### Choose who can host
 
@@ -72,6 +74,12 @@ export VA_TWITCH_HOSTS=allowlist:12345678
 For multiple hosts, use `allowlist:12345678,87654321`. Save this setting in your service configuration for future restarts. Only listed accounts can host. Viewers can still join with any Twitch account.
 
 Open **Connect with Twitch** again from RimWorld, sign in, check the matching code and choose **Connect this game**. Share only the **viewer invite** from the host console. Keep the setup link private.
+
+### Change servers
+
+Switch between raids. Applying a different address ends viewer control and disconnects the current game. Open your lobby on the new server and share its new viewer link. Only use a relay you trust with game data. **Reset to default → Apply** restores the official relay on Steam or clears the selection in a source build.
+
+If the selector is locked, start the game without `VA_PUBLIC_ORIGIN`. Launch scripts that set this variable override your saved choice for that session.
 
 See the [relay guide](Relay/README.md) for more settings and tests, plus [security notes](SECURITY.md), [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

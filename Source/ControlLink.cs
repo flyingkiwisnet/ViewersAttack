@@ -53,8 +53,9 @@ public sealed partial class RaidLink
         {
             controlStop = new();
             var token = controlStop.Token;
-            string current = raid, secret = gameKey;
-            controlTask = Task.Run(() => ControlLoop(current, secret, token), token);
+            string current = raid;
+            var endpoint = transport.Endpoint;
+            controlTask = Task.Run(() => ControlLoop(current, endpoint, token), token);
         }
         while (deliveries.TryDequeue(out var delivery))
         {
@@ -77,7 +78,7 @@ public sealed partial class RaidLink
         }
     }
 
-    private async Task ControlLoop(string current, string secret, CancellationToken token)
+    private async Task ControlLoop(string current, RelayEndpoint endpoint, CancellationToken token)
     {
         try
         {
@@ -86,14 +87,12 @@ public sealed partial class RaidLink
             // a proxy sends a redirect during the WebSocket handshake.
             using var transport = new HttpMessageInvoker(new SocketsHttpHandler
                 { UseProxy = false, AllowAutoRedirect = false, UseCookies = false });
-            socket.Options.SetRequestHeader("X-VA-Game", secret);
-            socket.Options.SetRequestHeader("X-VA-Session", session);
+            socket.Options.SetRequestHeader("X-VA-Game", endpoint.Key);
+            socket.Options.SetRequestHeader("X-VA-Session", endpoint.Session);
             socket.Options.SetRequestHeader("X-VA-Raid", current);
-            var endpoint = new UriBuilder(Relay) { Scheme = Relay.StartsWith("https") ? "wss" : "ws",
-                Path = "/ws", Query = "control=1" };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(5000);
-            await socket.ConnectAsync(endpoint.Uri, transport, timeout.Token);
+            await socket.ConnectAsync(endpoint.ControlUri, transport, timeout.Token);
             var buffer = new byte[65536];
             while (!token.IsCancellationRequested)
             {

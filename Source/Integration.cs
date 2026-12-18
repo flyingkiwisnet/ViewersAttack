@@ -14,6 +14,7 @@ public sealed class ViewerSettings : ModSettings
         Scribe_Values.Look(ref Integration.OverlayX, "overlayX", 1f);
         Scribe_Values.Look(ref Integration.OverlayY, "overlayY", 0f);
         Scribe_Values.Look(ref Integration.LobbySecret, "lobbySecret");
+        Scribe_Values.Look(ref Integration.SavedRelay, "relayServer", "");
         Scribe_Values.Look(ref Integration.SightRadius, "sightRadius", Scan.DefaultRadius);
         Scribe_Values.Look(ref Integration.ExtraHearing, "extraHearing", 6);
         Scribe_Values.Look(ref Integration.TerrainCache, "terrainCache", 96);
@@ -29,6 +30,11 @@ public sealed class Integration : Mod
     internal static bool ShowOverlay = true;
     internal static float OverlayX = 1f, OverlayY;
     internal static string LobbySecret;
+    internal static string SavedRelay = "";
+    internal static readonly string LaunchRelay = Environment.GetEnvironmentVariable("VA_PUBLIC_ORIGIN");
+    internal static string ActiveRelay { get; private set; }
+    private Vector2 settingsScroll;
+    private float settingsHeight;
     internal static int ExtraHearing = 6;
     internal static int TerrainCache = 96;
     internal static int SightRadius = Scan.DefaultRadius;
@@ -36,6 +42,7 @@ public sealed class Integration : Mod
     {
         Instance = this;
         GetSettings<ViewerSettings>();
+        ActiveRelay = RelayIdentity.Resolve(SavedRelay, LaunchRelay);
         if (!Guid.TryParseExact(LobbySecret,"N",out _))
         {
             LobbySecret = Guid.NewGuid().ToString("N");
@@ -44,12 +51,29 @@ public sealed class Integration : Mod
         new Harmony("flyingkiwis.viewersattack").PatchAll(typeof(Integration).Assembly);
     }
 
+    internal void SaveRelay(string selection, RaidLink game)
+    {
+        var next = RelayIdentity.Resolve(selection, LaunchRelay);
+        if (next != ActiveRelay)
+        {
+            game?.SwitchRelay(next);
+            ActiveRelay = next;
+            RaidLink.TestNextSignup = false;
+        }
+        SavedRelay = selection;
+        WriteSettings();
+    }
+
     public override string SettingsCategory() => "Viewers Attack!";
     public override void DoSettingsWindowContents(Rect rect)
     {
         var list = new Listing_Standard();
-        list.Begin(rect);
+        var view = new Rect(0, 0, rect.width - 18f, Math.Max(rect.height, settingsHeight));
+        Widgets.BeginScrollView(rect, ref settingsScroll, view);
+        list.Begin(new Rect(0, 0, view.width, 2000f));
         var game = Current.ProgramState == ProgramState.Playing ? Current.Game?.GetComponent<RaidLink>() : null;
+        if (list.ButtonTextLabeled("Relay server", RelayWindow.Description, TextAnchor.MiddleLeft))
+            Find.WindowStack.Add(new RelayWindow(game));
         list.Label((game?.SignupTest == true ? "SIGNUP TEST · " : "") +
             (game?.Status ?? "Load a colony, then open your lobby to host a raid."));
         if (game == null && Prefs.DevMode && RaidLink.Hosted)
@@ -81,7 +105,9 @@ public sealed class Integration : Mod
         TerrainCache = Mathf.RoundToInt(list.Slider(TerrainCache, 48f, 128f));
         if (game?.LastReport != null && list.ButtonText("View last raid report"))
             Find.WindowStack.Add(new Dialog_MessageBox(game.LastReport, title: "Viewers Attack! · Raid report"));
+        settingsHeight = list.CurHeight + 8f;
         list.End();
+        Widgets.EndScrollView();
     }
 }
 

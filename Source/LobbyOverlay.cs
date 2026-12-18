@@ -71,9 +71,13 @@ public sealed partial class RaidLink
         else
         {
             var setup = new Rect(21, 0, 175, PanelHeight);
-            Widgets.Label(setup, match==null ? "Connect with Twitch" : $"Match {match} · Reopen");
-            TooltipHandler.TipRegion(setup,"Open your private host setup in the browser.");
-            if (Widgets.ButtonInvisible(setup)) OpenLobby();
+            Widgets.Label(setup, Relay == null ? "Choose relay server" : match==null ? "Connect with Twitch" : $"Match {match} · Reopen");
+            TooltipHandler.TipRegion(setup, Relay == null ? "Choose where to host." : "Open your private host setup in the browser.");
+            if (Widgets.ButtonInvisible(setup))
+            {
+                if (Relay == null) Find.WindowStack.Add(new RelayWindow(this));
+                else OpenLobby();
+            }
         }
         Text.Anchor = anchor;
         Text.Font = font;
