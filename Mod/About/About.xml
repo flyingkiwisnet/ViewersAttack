@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ModMetaData>
+  <name>Viewers Attack!</name>
+  <author>FlyingKiwis</author>
+  <packageId>flyingkiwis.viewersattack</packageId>
+  <modVersion>0.2.2</modVersion>
+  <supportedVersions><li>1.7</li></supportedVersions>
+  <modDependencies>
+    <li><packageId>brrainz.harmony</packageId><displayName>Harmony</displayName>
+      <steamWorkshopUrl>steam://url/CommunityFilePage/2009463077</steamWorkshopUrl>
+    </li>
+  </modDependencies>
+  <loadAfter><li>brrainz.harmony</li></loadAfter>
+  <description>When chat attacks!
+
+Let your viewers play as the raiders in your RimWorld colony. Viewers join in a browser, ready up and take command of a randomly assigned humanlike raider. You choose the share of raiders your viewers can control and can return them to the AI at any time.
+
+Playtest for RimWorld 1.7. Load Harmony before Viewers Attack! Load a colony and choose Connect with Twitch in the overlay or Open lobby in browser in Mod settings. Share the viewer link from your host console. To close your lobby, select Disconnect game in mod settings or the host console.
+
+Credits
+Special thanks to the following projects for their ideas and technical approaches.
+- Puppeteer by Brrainz — pioneering browser-based pawn control and map rendering.
+- Overlord — viewer assignment and pawn control techniques.
+- RimWorld Multiplayer — networking, synchronisation and performance optimisation.
+And to Brrainz for Harmony, which makes this mod possible.
+
+Portions of the materials used to create this content/mod are trademarks and/or copyrighted works of Ludeon Studios Inc. All rights reserved by Ludeon. This content/mod is not official and is not endorsed by Ludeon.
+</description>
+</ModMetaData>

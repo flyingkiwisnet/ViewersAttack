@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Viewers Attack!</title>
+<link rel="stylesheet" href="radio.css">
+<link rel="stylesheet" href="colony.css">
+<script defer src="lobby.js"></script>
+<script defer src="game-art.js"></script>
+<script defer src="combat.js"></script>
+<script defer src="colony.js"></script>
+<script defer src="map-overlays.js"></script>
+<script defer src="battle.js"></script>
+<script defer src="viewer-audio.js"></script>
+<script defer src="abilities.js"></script>
+<script defer src="practice.js"></script>
+<script defer src="radio.js"></script>
+</head>
+<body>
+<main>
+<header><span id="role" hidden>RAIDER TERMINAL</span><span id="mode">Connecting…</span>
+<div id="soundControls" hidden>
+<button id="soundToggle" aria-pressed="false">Sound off</button>
+<input id="volume" type="range" aria-label="Viewer sound volume" value="40" min="0" max="100">
+</div></header>
+<div id="poster">
+<canvas width="530" height="176" id="sky" aria-hidden="true"></canvas>
+<h1>VIEWERS<br>ATTACK!</h1>
+<div>When chat attacks!</div>
+</div>
+<p id="error" role="alert" hidden></p>
+<section id="hostSetup" hidden>
+<h2>Connect your colony</h2>
+<div class="linkMatch"><span>Match in RimWorld</span><strong id="matchCode"></strong></div>
+<p>Only continue if you opened this page from your own game and the six characters match. This setup expires in five minutes.</p>
+<p id="hostAccount"></p>
+<div class="row">
+<a class="primary" id="hostLogin" href="/auth/twitch?host=1">Sign in with Twitch</a>
+<button class="primary" id="connectHost" hidden>Connect this game</button>
+<button id="switchHost" hidden>Change account</button>
+</div>
+<p role="status" id="setupStatus"></p>
+<details class="guide"><summary>What will viewers see?</summary>
+<p>The relay receives raid information, graphics and sound from your game. Each viewer gets a map based on their raider’s sight and hearing. The browser may cache nearby terrain outside that view. Your desktop and microphone are never part of the raid feed.</p>
+<p>After connecting, share the viewer link from the host console. Keep the private setup link to yourself.</p></details>
+</section>
+<section id="landing" hidden>
+<p id="disconnected" role="status" hidden>Game disconnected. Open your lobby in RimWorld to reconnect.</p>
+<h2>Join a lobby</h2>
+<p>Enter the code from your streamer or open their viewer link.</p>
+<form id="enterLobby"><label>Lobby code<input id="code" required autocomplete="off" maxlength="12" pattern="[A-Fa-f0-9]{12}" placeholder="12 characters"></label><button class="primary">Continue</button></form>
+<div class="box"><h3>Hosting a raid?</h3>
+<p id="hostHow">Load your colony and select <b>Mod settings → Viewers Attack! → Open lobby in browser</b>.</p>
+<div class="row"><a id="recent" hidden>Return to my lobby</a><button id="sandbox" hidden>Create test lobby</button></div></div>
+</section>
+<div class="row" id="roomLine" hidden><span id="roomCode"></span><a href="/">Switch lobby</a></div>
+<section id="host" hidden>
+<div class="row"><h2>Host console</h2><a class="primary" target="_blank" rel="noopener" id="viewerLink">Open viewer tab ↗</a></div>
+<div class="row invite"><input id="invite" readonly aria-label="Viewer link"><button id="copyInvite">Copy link</button></div>
+<div><a id="testTab" target="_blank" rel="noopener" hidden>Open test user ↗</a></div>
+<small id="reach">Local test · Links work on this computer only.</small>
+<p id="instructions"></p>
+<details class="guide"><summary>Hosting your first raid</summary>
+<ol><li>Wait for <b>RIMWORLD CONNECTED</b>. Keep RimWorld running in the background while you use your browser.</li>
+<li>Choose the viewer share and maximum, then select <b>Apply settings</b>.</li>
+<li>Use <b>Copy link</b> above to invite your audience. Have them join the queue before the raid arrives.</li></ol>
+<p>Use <b>Return all to AI</b> to end viewer control. You can also take a single raider back from the roster.</p></details>
+<div class="box">
+<div class="row"><h3 id="phase">Waiting</h3><b id="count"></b></div>
+<p class="moderation">Blocking applies to the Twitch account or test callsign until unblocked or the lobby closes.</p>
+
+<div class="row actions"><button id="demo" class="primary">Simulate raid</button><button id="advance">Begin assault</button><button id="lootDemo" hidden>Start looting</button><button id="kidnapDemo" hidden>Start kidnapping</button><button id="stop">Return all to AI</button></div>
+</div>
+<details id="hostReport" hidden><summary>Last raid report</summary><p id="reportText"></p></details>
+<fieldset id="settings">
+<legend>Next raid</legend>
+<div class="options">
+<label>Viewer share <output id="percent">25%</output><input id="share" type="range" min="0" max="100" step="5" value="25"></label>
+<label>Max viewers<input type="number" min="1" max="100" value="10" id="limit"></label>
+<label>Ready seconds<input type="number" min="5" max="60" value="20" id="seconds"></label>
+<label>Idle seconds<input type="number" min="30" max="600" value="90" id="idleSeconds"></label>
+</div>
+<div class="row"><label><input type="checkbox" id="one" checked> Allow one in small raids</label><button id="apply">Apply settings</button></div>
+<div id="saveStatus" role="status"></div></fieldset>
+<div id="roster"></div>
+<details id="linkControls" class="guide" hidden><summary>Game connection</summary>
+<p>Disconnecting closes the lobby and returns all raiders to AI. Reconnect from RimWorld with the same account to reuse your viewer link. Saved settings expire after 30 days without a game connection.</p>
+<button id="disconnectGame">Disconnect game</button>
+<p id="disconnectStatus" role="status"></p></details>
+<details id="diagnostics">
+<summary>Live diagnostics</summary>
+<div id="fresh"></div>
+<div id="audience"></div>
+<dl>
+<div><dt>Game speed</dt><dd id="ticks"></dd></div>
+<div><dt>Frame prep</dt><dd id="prep"></dd></div>
+<div><dt>Graphics waiting</dt><dd id="backlog"></dd></div>
+<div><dt>Media uploads in flight</dt><dd id="mediaFlights"></dd></div>
+<div><dt>Game upload</dt><dd id="upload"></dd></div>
+<div><dt>To viewers</dt><dd id="download"></dd></div>
+<div><dt>Of which graphics</dt><dd id="graphics"></dd></div>
+<div><dt>Image cache</dt><dd id="imageCache"></dd></div>
+<div><dt>Shared compression</dt><dd id="compression"></dd></div>
+<div><dt>Cache requests</dt><dd id="cacheRequests"></dd></div>
+<div><dt>Preloads used</dt><dd id="preloads"></dd></div>
+<div><dt>Terrain deltas</dt><dd id="patches"></dd></div>
+<div><dt>Cells reused</dt><dd id="reused"></dd></div>
+<div><dt>Map invalidations</dt><dd id="dirtyMap"></dd></div>
+<div><dt>Facing invalidations</dt><dd id="dirtyPawn"></dd></div>
+<div><dt>Game updates</dt><dd id="updates"></dd></div>
+<div><dt>Order p95</dt><dd id="latency"></dd></div>
+<div><dt>Pending orders</dt><dd id="outstanding"></dd></div>
+</dl>
+<details><summary>How to read this</summary>
+<p>Cache figures cover the current raid. A hit is a served picture request. Misses include expired revisions. Preloads used counts distinct prefetched images served at least once. Delta savings compare compressed section uploads before JSON encoding.</p>
+<p>Traffic counts HTTP body bytes over five seconds. Frame prep measures game-thread work for the last update. Graphics waiting counts requested sections, portraits and equipment still to render.</p>
+<p>Player latency measures each browser’s round trip to the relay. Green is under 150 ms, amber is 150–299 ms and red is 300 ms or more. No reply means 1.5 seconds without an update. Offline starts after 4.5 seconds.</p>
+<p id="samples"></p><p>Order p95 is the time within which the game acknowledged 95% of orders received by the relay over the past minute, up to 512 samples. It excludes the browser round trip. Simulation orders run locally.</p></details>
+</details>
+</section>
+<section id="viewer" hidden>
+<div id="signin" hidden>
+<h2>Raider sign-in</h2><p id="loginNote"></p>
+<div class="row"><a id="twitch" hidden>Log in with Twitch</a><a id="guest" hidden>Join as guest · Testing</a><button id="logout" hidden>Log out of Twitch</button></div>
+<p id="loginError" role="alert" hidden></p>
+</div>
+<form id="signup" hidden><label id="alias"><span id="aliasLabel">Development callsign</span><input type="text" id="name" maxlength="18" placeholder="e.g. NightOwl" autocomplete="off" pattern="[a-zA-Z0-9_\-]{1,18}" required></label><button class="primary">Join next raid</button></form>
+<div id="waiting" hidden>
+<div class="row"><h2 id="identity"></h2><button id="leave">Leave queue</button></div>
+<div class="box"><h3 id="message" aria-live="polite"></h3>
+<p id="summary" hidden></p>
+<div id="check"><p id="countdown"></p><div class="actions"><button id="ready" class="primary">I'm ready</button><button id="skip">Skip this raid</button></div></div>
+<button id="practice" hidden>Practice raid</button>
+<button id="again" class="primary">Join next raid</button>
+</div></div>
+<details id="viewerHelp" class="guide"><summary>How to play</summary>
+<ol><li>Choose <b>Join next raid</b>. Keep this tab open and press <b>I'm ready</b> when called. If there are more volunteers than raiders, the game draws names at random.</li>
+<li>Check your weapon and plan a route. You can issue orders when the assault starts. Arrows point roughly towards the colony.</li>
+<li>Click open ground to move or an enemy to attack. Right-click a target for more choices, including melee and setting fire to eligible buildings and crops. Use the zoom buttons to see more of the map.</li>
+<li>Watch for mission updates. You can rescue allies, and some missions allow looting or kidnapping. <b>Withdraw</b> heads for the edge. <b>Return to AI</b> ends your control.</li></ol>
+<p>Only the streamer needs the mod. For sound, turn on the speaker at the top of this page.</p></details>
+<div id="playing" hidden>
+<div id="practiceBar" hidden><strong>Practice · Still queued</strong><button id="retryPractice">Restart</button><button id="endPractice">End practice</button></div>
+<div class="profile">
+<canvas id="portrait" width="128" height="128" aria-hidden="true"></canvas>
+<div><h2 id="pawn"></h2><span id="location"></span><div id="equipment"></div><div id="condition"></div></div>
+<strong id="incoming" role="status"></strong>
+</div>
+<div id="briefing" role="status" hidden><strong>Planning</strong> AI controls your raider until the assault begins.</div>
+<div id="mission" hidden></div>
+<div id="idleWarning" role="alert" hidden><span id="idleText"></span><button id="present">Stay in control</button></div>
+<div class="field">
+<div class="mapTools">
+<div class="views"><button id="colony" aria-pressed="true">Colony</button><button id="tactical" aria-pressed="false">Tactical</button></div>
+<div class="zoom"><button id="zoomOut" aria-label="Zoom out">−</button><span id="range"></span><button id="zoomIn" aria-label="Zoom in">+</button></div>
+</div>
+<div id="artPanel" hidden><label><input id="nativeArt" type="checkbox" checked> RimWorld graphics</label><span id="artStatus"></span></div>
+<div class="scope">
+<div id="dispatch" role="status" aria-live="polite" hidden><strong>Mission updated!</strong><span id="directive"></span></div>
+<div id="bearings" aria-hidden="true"></div>
+<canvas id="map" width="1260" height="1260" aria-label="Raider map" aria-describedby="mapHint bearingKey hazards activity"></canvas>
+</div>
+</div>
+<div class="memoryKey">Dim terrain · Last seen, outside current sight</div>
+<div id="bearingKey" hidden></div>
+<div id="hazards" hidden></div>
+<div id="activity" hidden></div>
+<div id="intel" hidden><strong id="contactName"></strong><span id="contactInfo"></span></div>
+<div id="ordersMenu" role="group" aria-labelledby="menuTitle" hidden>
+<strong id="menuTitle"></strong>
+<span id="menuDetails"></span>
+<div id="choices"></div>
+<button id="cancelMenu">Cancel</button>
+</div>
+<div class="legend" id="keyMap"><span>◎ You</span><span>● Ally</span><span>◆ Hostile</span><span>■ Animal</span><span>▲ Facing</span><span>▥ Wall</span><span>⠿ Fog</span></div>
+<div class="legend" id="keyColony"><span>◎ You</span><span>▲ Ally</span><span>▲ Hostile</span><span>▲ Facing</span></div>
+<div class="actions orders"><button id="move" aria-pressed="false">Move</button><button id="attack" aria-pressed="false">Attack</button><button id="hold">Hold</button><button id="withdraw">Withdraw</button></div>
+<div id="abilities" aria-label="Raider abilities" role="group" hidden></div>
+<p id="mapHint"></p>
+<p id="feedback" role="status"></p>
+<p id="movement" hidden></p>
+<button id="release">Return to AI</button>
+</div>
+</section>
+</main>
+</body></html>

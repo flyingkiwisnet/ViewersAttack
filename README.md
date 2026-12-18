@@ -1,0 +1,67 @@
+# Viewers Attack!
+
+*When chat attacks!* Let Twitch viewers join a RimWorld raid and control individual raiders from their browser. The streamer chooses how many raiders viewers can take over.
+
+The Go relay and browser client are included. You choose where to run the server. Practice uses an illustrated map. Your running game supplies the graphics and sound during a live raid. No RimWorld assets are bundled.
+
+## 1. Build the mod on Windows
+
+Install RimWorld 1.7, [Harmony](https://steamcommunity.com/sharedfiles/filedetails/?id=2009463077) and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Close the game. Open PowerShell in the repository folder and run the following for a first install. Enter folder paths without quotes.
+
+```powershell
+$env:RimWorldDir = Read-Host 'Folder containing RimWorld.exe'
+$env:HarmonyDir = Read-Host 'Harmony folder containing 1.7 (usually steamapps\workshop\content\294100\2009463077)'
+dotnet build Source -c Release
+if ($LASTEXITCODE) { throw 'Build failed' }
+$target = Join-Path $env:RimWorldDir 'Mods/ViewersAttack'
+if (Test-Path $target) { throw 'Viewers Attack is already installed' }
+Copy-Item -LiteralPath Mod -Destination $target -Recurse
+```
+
+Enable **Harmony** before **Viewers Attack!** in the mod list. Keep only one copy enabled. Use the same PowerShell window for the game commands below so it remembers `RimWorldDir`.
+
+## 2. Choose how to play
+
+### Try it on one PC
+
+Install [Go](https://go.dev/dl/) 1.26.12 or newer. Run `Start-Process .\Start-Local.cmd` and wait for the relay to start. Then run `.\Start-Local-Game.cmd`. Load a colony and open the lobby from the overlay. Open the viewer link in another tab, enter a test name and select **Practice raid**. No Twitch account is needed for this test.
+
+### Self-host for Twitch viewers
+
+Use a Linux server with Go 1.26.12 or newer and a domain pointing to it. Replace `raid.example.org` everywhere below with your hostname.
+
+1. [Register a Twitch app](https://dev.twitch.tv/console/apps) with client type **Public** and redirect URL `https://raid.example.org/auth/callback`. Copy the **Client ID**. The relay uses the same callback for hosts and viewers.
+2. On the server, from the repository root, run the following as a regular user. Replace `YOUR_CLIENT_ID` and leave the process running.
+
+```sh
+cd Relay
+go build -trimpath -o viewers-attack .
+export VA_DATA_DIR="$HOME/.local/share/viewers-attack"
+mkdir -p -m 700 "$VA_DATA_DIR"
+export VA_PUBLIC_ORIGIN=https://raid.example.org
+export VA_TWITCH_CLIENT_ID=YOUR_CLIENT_ID
+export VA_TWITCH_HOSTS=1
+./viewers-attack
+```
+
+3. For HTTPS, add this site to your [Caddyfile](https://caddyserver.com/docs/quick-starts/reverse-proxy) and reload Caddy. Allow public traffic on ports 80 and 443. Keep port 47831 private.
+
+```caddyfile
+raid.example.org {
+    reverse_proxy 127.0.0.1:47831
+}
+```
+
+4. Visit `https://raid.example.org/info`. Check that `hosting` and `twitch` are true and `dev` is false. **Any Twitch user with the mod can host on this relay** and use your server bandwidth.
+5. On the gaming PC, start RimWorld with these commands each time you play on your server. The local test launcher overrides the server address.
+
+```powershell
+$env:VA_PUBLIC_ORIGIN = 'https://raid.example.org'
+Start-Process "$env:RimWorldDir\RimWorld.exe" -WorkingDirectory $env:RimWorldDir
+```
+
+Load a colony, choose **Connect with Twitch** in the overlay and confirm the matching code. Share only the **viewer invite** from the host console. Keep the setup link private.
+
+See the [relay guide](Relay/README.md) for more settings and tests, plus [security notes](SECURITY.md), [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+
+Portions of the materials used to create this content/mod are trademarks and/or copyrighted works of Ludeon Studios Inc. All rights reserved by Ludeon. This content/mod is not official and is not endorsed by Ludeon.
