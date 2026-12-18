@@ -3,12 +3,55 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
+
+// Read once at startup. An empty allowlist permits signing in to learn
+// your Twitch ID, but cannot grant a room. Only the explicit "1" is open.
+func (s *server) configureHosts(value, clientID string) error {
+	value = strings.TrimSpace(value)
+	switch value {
+	case "", "0":
+		return nil
+	case "1":
+		s.hosting = clientID != ""
+		return nil
+	}
+	mode, ids, hasIDs := strings.Cut(value, ":")
+	if mode != "allowlist" {
+		return errors.New("VA_TWITCH_HOSTS must be 0, 1, allowlist or allowlist:<Twitch IDs>")
+	}
+	if clientID == "" {
+		return errors.New("Twitch host allowlist requires VA_TWITCH_CLIENT_ID")
+	}
+	if len(s.allowedGames) != 0 {
+		return errors.New("unset VA_GAME_HASHES before restricting hosts to Twitch accounts")
+	}
+	allowed := make(map[string]bool)
+	if hasIDs {
+		for _, raw := range strings.Split(ids, ",") {
+			id := strings.TrimSpace(raw)
+			n, err := strconv.ParseUint(id, 10, 64)
+			if err != nil || n == 0 || id != strconv.FormatUint(n, 10) {
+				return errors.New("VA_TWITCH_HOSTS allowlist requires comma-separated numeric Twitch user IDs")
+			}
+			allowed[id] = true
+		}
+	}
+	s.hostIDs = allowed
+	s.hosting = true
+	return nil
+}
+
+func (s *server) canHost(subject string) bool {
+	return s.hosting && subject != "" && (s.hostIDs == nil || s.hostIDs[subject])
+}
 
 // Only a digest of the private installation key enters the setup flow.
 // Neither the key nor the Twitch token is part of a browser URL.
@@ -141,7 +184,7 @@ func (s *server) beginSetup(w http.ResponseWriter, c *http.Request, key string) 
 	writeJSON(w, object{"setup": true})
 }
 
-func (s *server) setupInfo(c *http.Request) object {
+func (s *server) setupInfo(c *http.Request, subject string) object {
 	if !s.hosting {
 		return nil
 	}
@@ -151,7 +194,16 @@ func (s *server) setupInfo(c *http.Request) object {
 	if !ok || !time.Now().Before(pending.until) {
 		return nil
 	}
-	return object{"match": pending.match, "confirm": pending.confirm}
+	info := object{"match": pending.match, "confirm": pending.confirm}
+	if s.hostIDs != nil && subject != "" {
+		allowed := s.canHost(subject)
+		info["twitchID"] = subject
+		info["allowed"] = allowed
+		if !allowed {
+			delete(info, "confirm")
+		}
+	}
+	return info
 }
 
 // Maps exist only for live sessions. A stable, installation-and-account
@@ -161,7 +213,7 @@ func (s *server) activate(browser, confirmation, subject string) (*room, int) {
 	defer s.mu.Unlock()
 	now := time.Now()
 	setup, ok := s.setups[browser]
-	if !s.hosting || !ok || !now.Before(setup.until) || confirmation != setup.confirm || subject == "" {
+	if !s.canHost(subject) || !ok || !now.Before(setup.until) || confirmation != setup.confirm {
 		return nil, 403
 	}
 	sum := sha256.Sum256([]byte(setup.hash + "\x00" + subject))

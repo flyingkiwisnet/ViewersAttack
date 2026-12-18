@@ -54,10 +54,13 @@ const Lobby=(()=>{
         }
         show("hostSetup",true);
         label("matchCode",info.hostSetup.match);
-        label("hostAccount",info.login?"Signed in as "+info.login+" on Twitch.":"Use the Twitch account you want to host with.");
+        const blocked=info.hostSetup.allowed===false;
+        const identity=info.hostSetup.twitchID?" Your Twitch ID is "+info.hostSetup.twitchID+".":"";
+        label("hostAccount",info.login?"Signed in as "+info.login+" on Twitch."+identity:"Use the Twitch account you want to host with.");
         show("hostLogin",!info.login);
         show("switchHost",!!info.login);
-        show("connectHost",!!info.login);
+        show("connectHost",!!info.login&&!blocked);
+        if(blocked)label("setupStatus","This account can join as a viewer. To host, ask the relay operator to add your Twitch ID or change accounts.");
         if(query.has("loginFailed")) error("Twitch sign-in did not finish. Please try again.");
         el("switchHost").onclick=async()=>{
             try{

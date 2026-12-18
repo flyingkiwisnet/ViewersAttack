@@ -31,7 +31,7 @@ Install [Go](https://go.dev/dl/) 1.26.12 or newer. Run `Start-Process .\Start-Lo
 Use a Linux server with Go 1.26.12 or newer and a domain pointing to it. Replace `raid.example.org` everywhere below with your hostname.
 
 1. [Register a Twitch app](https://dev.twitch.tv/console/apps) with client type **Public** and redirect URL `https://raid.example.org/auth/callback`. Copy the **Client ID**. The relay uses the same callback for hosts and viewers.
-2. On the server, from the repository root, run the following as a regular user. Replace `YOUR_CLIENT_ID` and leave the process running.
+2. On the server, from the repository root, run the following as a regular user. Replace `YOUR_CLIENT_ID`. This starts with hosting locked so you can look up your Twitch user ID safely.
 
 ```sh
 cd Relay
@@ -40,7 +40,7 @@ export VA_DATA_DIR="$HOME/.local/share/viewers-attack"
 mkdir -p -m 700 "$VA_DATA_DIR"
 export VA_PUBLIC_ORIGIN=https://raid.example.org
 export VA_TWITCH_CLIENT_ID=YOUR_CLIENT_ID
-export VA_TWITCH_HOSTS=1
+export VA_TWITCH_HOSTS=allowlist
 ./viewers-attack
 ```
 
@@ -52,7 +52,7 @@ raid.example.org {
 }
 ```
 
-4. Visit `https://raid.example.org/info`. Check that `hosting` and `twitch` are true and `dev` is false. **Any Twitch user with the mod can host on this relay** and use your server bandwidth.
+4. Visit `https://raid.example.org/info`. Check that `hosting`, `hostRestricted` and `twitch` are true and `dev` is false.
 5. On the gaming PC, start RimWorld with these commands each time you play on your server. The local test launcher overrides the server address.
 
 ```powershell
@@ -60,7 +60,18 @@ $env:VA_PUBLIC_ORIGIN = 'https://raid.example.org'
 Start-Process "$env:RimWorldDir\RimWorld.exe" -WorkingDirectory $env:RimWorldDir
 ```
 
-Load a colony, choose **Connect with Twitch** in the overlay and confirm the matching code. Share only the **viewer invite** from the host console. Keep the setup link private.
+### Choose who can host
+
+Load a colony, choose **Connect with Twitch** and sign in. The setup page shows your numeric **Twitch ID**. On the server, press Ctrl+C and restart from the same terminal with your ID in place of `12345678`.
+
+```sh
+export VA_TWITCH_HOSTS=allowlist:12345678
+./viewers-attack
+```
+
+For multiple hosts, use `allowlist:12345678,87654321`. Save this setting in your service configuration for future restarts. Only listed accounts can host. Viewers can still join with any Twitch account.
+
+Open **Connect with Twitch** again from RimWorld, sign in, check the matching code and choose **Connect this game**. Share only the **viewer invite** from the host console. Keep the setup link private.
 
 See the [relay guide](Relay/README.md) for more settings and tests, plus [security notes](SECURITY.md), [MIT licence](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 

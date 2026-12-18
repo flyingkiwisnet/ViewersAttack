@@ -14,14 +14,45 @@ import (
 	"time"
 )
 
+func TestHostAllowlistConfig(t *testing.T) {
+	t.Setenv("VA_GAME_HASHES", "")
+	open := func(mode, client string) (*server, error) {
+		t.Setenv("VA_TWITCH_HOSTS", mode)
+		return newServer(t.TempDir(), "47831", "https://example.org", client, false)
+	}
+	for _, mode := range []string{"", "0"} {
+		s, err := open(mode, "client")
+		require(t, err == nil && !s.hosting && !s.canHost("45"), "hosting disabled")
+	}
+	s, err := open("1", "client")
+	require(t, err == nil && s.canHost("45") && !s.canHost(""), "existing open hosting")
+	s, err = open("allowlist", "client")
+	require(t, err == nil && s.hosting && !s.canHost("45"), "ID lookup should not grant hosting")
+	s, err = open("allowlist:45, 234,45", "client")
+	require(t, err == nil && s.canHost("45") && s.canHost("234") && !s.canHost("4") && !s.canHost(""), "exact IDs only")
+	for _, mode := range []string{"all", "allowlist:", "allowlist:45,", "allowlist:,45", "allowlist:0", "allowlist:045", "allowlist:45,name", "allowlist:*", "allowlist:18446744073709551616"} {
+		_, err := open(mode, "client")
+		require(t, err != nil, "bad host setting accepted: "+mode)
+	}
+	_, err = open("allowlist:45", "")
+	require(t, err != nil, "missing Twitch app accepted")
+	t.Setenv("VA_GAME_HASHES", installation(token()))
+	_, err = open("allowlist:45", "client")
+	require(t, err != nil, "direct registrations bypassed restricted hosting")
+	local, err := newServer(t.TempDir(), "47831", "", "", true)
+	require(t, err == nil && local.dev && local.game(token()) != nil, "local development affected")
+}
+
 func TestHostSignIn(t *testing.T) {
-	t.Setenv("VA_TWITCH_HOSTS", "1")
+	t.Setenv("VA_TWITCH_HOSTS", "allowlist:45,123456789")
 	t.Setenv("VA_TEST_GUESTS", "1")
 	t.Setenv("VA_GAME_HASHES", "")
 	s, err := newServer(t.TempDir(), "47831", "https://example.org", "client", false)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var verifiedID atomic.Int64
+	verifiedID.Store(46)
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, c *http.Request) {
 		switch c.URL.Path {
 		case "/token":
@@ -30,7 +61,7 @@ func TestHostSignIn(t *testing.T) {
 			}
 			writeJSON(w, object{"access_token": "fixture"})
 		case "/validate":
-			writeJSON(w, object{"client_id": "client", "user_id": "45", "login": "streamer", "expires_in": 3600})
+			writeJSON(w, object{"client_id": "client", "user_id": strconv.FormatInt(verifiedID.Load(), 10), "login": "streamer", "expires_in": 3600})
 		default:
 			w.WriteHeader(404)
 		}
@@ -89,6 +120,14 @@ func TestHostSignIn(t *testing.T) {
 		return request("GET", callback, "", challenge, browser)
 	}
 	require(t, login(true).Header().Get("Location") == "/?setup&loginFailed", "swapped browser accepted")
+	// Same login, different verified ID. Even with the confirmation from
+	// before sign-in, this user must be unable to create or take over a room.
+	viewer := login(false).Result().Cookies()[1]
+	denied := request("GET", "/info", "", viewer, browser).Body.String()
+	require(t, strings.Contains(denied, `"hostRestricted":true`) && strings.Contains(denied, `"twitchID":"46"`) && strings.Contains(denied, `"allowed":false`), "missing host restriction")
+	require(t, !strings.Contains(denied, "123456789") && !strings.Contains(denied, cfg.HostSetup.Confirm), "other hosts or confirmation exposed")
+	require(t, request("POST", "/claim", confirm, browser, viewer).Code == 403 && len(s.rooms) == 0 && s.game(secret) == nil, "unlisted host accepted")
+	verifiedID.Store(45)
 	logged := login(false)
 	require(t, logged.Header().Get("Location") == "/?setup" && s.game(secret) == nil, "host callback bypassed consent")
 	auth := logged.Result().Cookies()[1]
@@ -100,6 +139,9 @@ func TestHostSignIn(t *testing.T) {
 	owner := grant.Result().Cookies()[1]
 	require(t, owner.HttpOnly && owner.Secure && owner.SameSite == http.SameSiteStrictMode, "host cookie")
 	suffix := "?lobby=" + r.code
+	require(t, request("POST", "/host"+suffix, "{}", owner, viewer).Code == 403, "viewer became owner")
+	require(t, request("POST", "/viewer"+suffix, `{"action":"join"}`, viewer).Code == 200, "unlisted viewer denied")
+	require(t, !strings.Contains(request("GET", "/info"+suffix, "", viewer).Body.String(), "twitchID"), "ID outside setup")
 	require(t, request("POST", "/host"+suffix, "{}", owner).Code == 403 && request("POST", "/host"+suffix, "{}", auth).Code == 403, "missing credential")
 	require(t, request("POST", "/host"+suffix, "{}", owner, auth).Code == 200, "owned lobby inaccessible")
 	require(t, request("GET", "/history"+suffix, "", owner).Code == 403, "private history")
@@ -149,7 +191,7 @@ func TestHostBrowser(t *testing.T) {
 	if os.Getenv("VA_HOST_BROWSER") != "1" {
 		t.Skip("requires local Chrome and Playwright")
 	}
-	t.Setenv("VA_TWITCH_HOSTS", "1")
+	t.Setenv("VA_TWITCH_HOSTS", "allowlist:1")
 	t.Setenv("VA_TEST_GUESTS", "1")
 	t.Setenv("VA_GAME_HASHES", "")
 	ts := httptest.NewUnstartedServer(nil)

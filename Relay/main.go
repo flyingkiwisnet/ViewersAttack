@@ -50,6 +50,7 @@ type ticket struct {
 type server struct {
 	mediaBudget                           retainedBudget
 	hosting                               bool
+	hostIDs                               map[string]bool
 	setups                                map[string]pendingHost
 	mu                                    sync.Mutex
 	address, origin, host, root           string
@@ -105,7 +106,11 @@ func newServer(root, port, origin, clientID string, dev bool) (*server, error) {
 		}
 	}
 	s.testGuests = os.Getenv("VA_TEST_GUESTS") == "1"
-	s.hosting = !local && clientID != "" && os.Getenv("VA_TWITCH_HOSTS") == "1"
+	if !local {
+		if err := s.configureHosts(os.Getenv("VA_TWITCH_HOSTS"), clientID); err != nil {
+			return nil, err
+		}
+	}
 	s.setups = map[string]pendingHost{}
 	s.auth = newTwitch(clientID, origin)
 	return s, nil
@@ -246,7 +251,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, c *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		if path == "/auth/twitch" && query.Get("host") == "1" && s.setupInfo(c) == nil {
+		if path == "/auth/twitch" && query.Get("host") == "1" && s.setupInfo(c, "") == nil {
 			w.WriteHeader(403)
 			return
 		}
@@ -298,7 +303,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, c *http.Request) {
 			if owner {
 				link = r.linkID
 			}
-			writeJSON(w, object{"origin": s.origin, "local": s.local, "dev": s.dev, "testGuests": guestAllowed, "hostSetup": s.setupInfo(c), "hosting": s.hosting, "twitch": s.auth.id != "", "login": login, "found": r != nil, "owner": owner, "disconnect": link, "history": r != nil && r.config != "", "practiceArt": len(practiceAtlas) != 0})
+			writeJSON(w, object{"origin": s.origin, "local": s.local, "dev": s.dev, "testGuests": guestAllowed, "hostSetup": s.setupInfo(c, user.ID), "hosting": s.hosting, "hostRestricted": s.hostIDs != nil, "twitch": s.auth.id != "", "login": login, "found": r != nil, "owner": owner, "disconnect": link, "history": r != nil && r.config != "", "practiceArt": len(practiceAtlas) != 0})
 			return
 		}
 		s.web.ServeHTTP(w, c)

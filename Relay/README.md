@@ -37,9 +37,22 @@ Use a writable data directory for the service account. You can copy the existing
 | VA_TWITCH_CLIENT_ID | Public Twitch application ID. Environment takes precedence over the data directory appsettings.json, then any compiled default. The source export has no default. Never include a client secret. |
 | VA_DEV_MODE | Set to 1 for local fake users and simulation lobbies. Disabled by default for direct binary launches. |
 | VA_PUBLIC_ORIGIN | HTTPS origin without a path. Use the same origin for the game and relay. The source export requires an explicit game origin. The Steam build has a hosted default. Public origins always disable development mode. |
-| VA_TWITCH_HOSTS | Set to 1 to accept new hosts on a public HTTPS origin with a configured Twitch client ID. Disabled by default. |
+| VA_TWITCH_HOSTS | Controls which Twitch accounts can host on an HTTPS relay. Requires a Twitch client ID. See below. |
 | VA_GAME_HASHES | Optional comma-separated SHA-256 hex digests of private test installation keys. These installations pair directly. |
 | VA_TEST_GUESTS | Set to 1 for unverified guest viewers in local or registered test lobbies. Anyone with that viewer link can join. Twitch-hosted lobbies always require Twitch. |
+
+## Twitch host access
+
+| VA_TWITCH_HOSTS value | Who can create or reconnect a lobby |
+| --- | --- |
+| Unset or `0` | Twitch hosting is off. |
+| `allowlist` | Nobody. Sign in from the game to see your own Twitch user ID. |
+| `allowlist:12345678,87654321` | Only these Twitch user IDs. A single ID also works. |
+| `1` | Any signed-in Twitch account. Existing open relays keep this behaviour. |
+
+Use the numeric user ID shown on the setup page. The relay checks the ID returned by Twitch when granting access. Changing channel names has no effect. Viewers can sign in and join without being on the list. In `/info`, `hostRestricted` is true for both allowlist modes. The list itself stays on the server.
+
+Restart the relay when idle to apply changes. This ends current sign-ins and game connections. The relay rejects malformed lists and refuses to start in allowlist mode with `VA_GAME_HASHES` configured, since those registrations bypass Twitch. Local development is unchanged.
 
 ## Disconnect and expiry
 
